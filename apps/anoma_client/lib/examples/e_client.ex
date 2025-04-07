@@ -8,20 +8,20 @@ defmodule Anoma.Client.Examples.EClient do
   """
 
   alias Anoma.Client
-  alias Anoma.Client.Storage
   alias Anoma.Client.Examples.EClient
+  alias Anoma.Client.Storage
   alias Anoma.Node.Examples.ENode
-  alias Anoma.Protobuf.Intents.Add
-  alias Anoma.Protobuf.Intents.Intent
-  alias Anoma.Protobuf.Intents.List
-  alias Anoma.Protobuf.IntentsService
-  alias Anoma.Protobuf.Nock.Input
-  alias Anoma.Protobuf.Nock.Prove
-  alias Anoma.Protobuf.NockService
-  alias Anoma.Protobuf.NodeInfo
+  alias Anoma.Proto.Intentpool.Add
+  alias Anoma.Proto.Intentpool.Intent
+  alias Anoma.Proto.Intentpool.List
+  alias Anoma.Proto.IntentpoolService
+  alias Anoma.Proto.Nock.Input
+  alias Anoma.Proto.Nock.Prove
+  alias Anoma.Proto.NockService
+  alias Anoma.Proto.Node
+  alias Anoma.RM.Transparent.Action
+  alias Anoma.RM.Transparent.Transaction
   alias Examples.ETransparent.ETransaction
-  alias Anoma.TransparentResource.Action
-  alias Anoma.TransparentResource.Transaction
   alias Noun.Nounable
 
   import ExUnit.Assertions
@@ -74,7 +74,7 @@ defmodule Anoma.Client.Examples.EClient do
   @spec create_single_example_node() :: ENode.t()
   def create_single_example_node() do
     ENode.kill_all_nodes()
-    ENode.start_node(grpc_port: 0)
+    ENode.start_node()
   end
 
   @doc """
@@ -96,8 +96,9 @@ defmodule Anoma.Client.Examples.EClient do
   def create_example_client(enode \\ create_single_example_node()) do
     kill_existing_client()
 
-    {:ok, client} =
-      Client.connect("localhost", enode.grpc_port, 0, enode.node_id)
+    grpc_port = Application.get_env(:anoma_node, :grpc_port)
+
+    {:ok, client} = Client.connect("localhost", grpc_port, 0, enode.node_id)
 
     %EClient{supervisor: nil, client: client, node: enode}
   end
@@ -133,10 +134,10 @@ defmodule Anoma.Client.Examples.EClient do
   """
   @spec list_intents(EConnection.t()) :: EConnection.t()
   def list_intents(conn \\ setup()) do
-    node_id = %NodeInfo{node_id: conn.client.node.node_id}
-    request = %List.Request{node_info: node_id}
+    node_id = %Node{id: conn.client.node.node_id}
+    request = %List.Request{node: node_id}
 
-    {:ok, _reply} = IntentsService.Stub.list_intents(conn.channel, request)
+    {:ok, _reply} = IntentpoolService.Stub.list(conn.channel, request)
     conn
   end
 
@@ -151,21 +152,21 @@ defmodule Anoma.Client.Examples.EClient do
       |> Nounable.to_noun()
       |> Noun.Jam.jam()
 
-    node_id = %NodeInfo{node_id: conn.client.node.node_id}
+    node_id = %Node{id: conn.client.node.node_id}
 
     request = %Add.Request{
-      node_info: node_id,
+      node: node_id,
       intent: %Intent{intent: intent_jammed}
     }
 
-    {:ok, _reply} = IntentsService.Stub.add_intent(conn.channel, request)
+    {:ok, _reply} = IntentpoolService.Stub.add(conn.channel, request)
 
     # fetch the intents to ensure it was added
     request = %List.Request{}
 
-    {:ok, reply} = IntentsService.Stub.list_intents(conn.channel, request)
+    {:ok, reply} = IntentpoolService.Stub.list(conn.channel, request)
 
-    assert reply.intents == [intent_jammed]
+    assert reply.intents == [%Intent{intent: intent_jammed}]
 
     conn
   end
@@ -322,11 +323,8 @@ defmodule Anoma.Client.Examples.EClient do
   def prove_with_internal_scry_call(conn \\ setup()) do
     Anoma.Client.Examples.EStorage.setup()
 
-    blob_key = ["anoma", "blob", <<123>>]
-    blob_value = "i am scried"
-
     action =
-      %Action{app_data: %{blob_key => {blob_value, true}}}
+      %Action{app_data: %{<<123>> => [{"i am scried", true}]}}
 
     tx =
       %Transaction{actions: MapSet.new([action])} |> Noun.Nounable.to_noun()
@@ -346,7 +344,10 @@ defmodule Anoma.Client.Examples.EClient do
 
     assert res == Noun.Jam.jam(tx)
 
-    assert {:ok, ^blob_value} = Storage.read({System.os_time(), blob_key})
+    assert {:ok, "i am scried"} =
+             Storage.read(
+               {System.os_time(), :crypto.hash(:sha256, "i am scried")}
+             )
 
     res
   end
@@ -377,6 +378,43 @@ defmodule Anoma.Client.Examples.EClient do
     assert Storage.read({System.os_time(), key})
            |> elem(1)
            |> Noun.equal?(123)
+
+    res
+  end
+
+  @spec prove_with_external_scry_call_nounify(EConnection.t()) ::
+          Prove.Response.t()
+  def prove_with_external_scry_call_nounify(conn \\ setup()) do
+    Anoma.Client.Examples.EStorage.setup()
+
+    val = MapSet.new(["i am a set"])
+    key = ["anoma", "blob", "key"]
+
+    Anoma.Node.Transaction.Storage.write(
+      conn.client.node.node_id,
+      {1, [{key, val}]}
+    )
+
+    program = [[12, [1], 1 | ["id" | key]]] |> Noun.Jam.jam()
+
+    request = %Prove.Request{
+      program: {:jammed_program, program},
+      public_inputs: []
+    }
+
+    {:ok, response} = NockService.Stub.prove(conn.channel, request)
+
+    {:success, int_res} = response.result
+
+    res = int_res.result
+
+    noun_val = val |> Noun.Nounable.to_noun()
+
+    assert Noun.Jam.jam(noun_val) == res
+
+    {:ok, read_res} = Storage.read({System.os_time(), key})
+
+    assert Noun.equal?(read_res, noun_val)
 
     res
   end
