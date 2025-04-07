@@ -54,7 +54,6 @@ defmodule Anoma.Node.Examples.EShard do
     # Test key "c"
     assert Shard.read(shard_via, "c", 4, read_ref_c) == {:ok, 15}
 
-    # Return the enode for potential further use
     enode
   end
 

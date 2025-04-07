@@ -43,13 +43,13 @@ defmodule Anoma.Node.Examples.EShardSupervisor do
            "ShardRouter for node #{node_id} should be registered and alive."
 
     # 3. Verify Shard Processes Exist using (key, Module) lookup
-    via_shard_a = Registry.via(node_id, Shard, "a")
-    via_shard_b = Registry.via(node_id, Shard, "b")
-    via_shard_c = Registry.via(node_id, Shard, "c")
+    via_shard_a = Registry.via(node_id, Shard, :a)
+    via_shard_b = Registry.via(node_id, Shard, :b)
+    via_shard_c = Registry.via(node_id, Shard, :c)
 
-    pid_shard_a = Registry.whereis(node_id, Shard, "a")
-    pid_shard_b = Registry.whereis(node_id, Shard, "b")
-    pid_shard_c = Registry.whereis(node_id, Shard, "c")
+    pid_shard_a = Registry.whereis(node_id, Shard, :a)
+    pid_shard_b = Registry.whereis(node_id, Shard, :b)
+    pid_shard_c = Registry.whereis(node_id, Shard, :c)
 
     assert is_pid(pid_shard_a), "Shard 'a' should be registered and alive."
     assert is_pid(pid_shard_b), "Shard 'b' should be registered and alive."

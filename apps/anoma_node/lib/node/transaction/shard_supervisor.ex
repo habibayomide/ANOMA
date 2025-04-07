@@ -72,7 +72,6 @@ defmodule Anoma.Node.Transaction.ShardSupervisor do
   ############################################################
 
   @ets_table_name :shard_key_map
-  @registry_name Anoma.Node
 
   ############################################################
   #                 Supervisor Implementation                #
@@ -87,8 +86,7 @@ defmodule Anoma.Node.Transaction.ShardSupervisor do
   @spec start_link(args :: supervisor_args_t()) :: Supervisor.on_start()
   def start_link(args) do
     # Use node_id for registration
-    node_id = Keyword.fetch!(args, :node_id)
-    name = Registry.via(@registry_name, {__MODULE__, node_id})
+    name = Registry.via(args[:node_id], __MODULE__)
     Supervisor.start_link(__MODULE__, args, name: name)
   end
 
@@ -118,7 +116,7 @@ defmodule Anoma.Node.Transaction.ShardSupervisor do
             case schema_entry do
               # Case 1: Schema entry is {key, initial_value}
               {key, initial_value} when is_binary(key) ->
-                shard_id = key
+                shard_id = String.to_atom(key)
                 shard_name = Registry.via(node_id, Shard, shard_id)
 
                 shard_args = [
@@ -136,7 +134,7 @@ defmodule Anoma.Node.Transaction.ShardSupervisor do
 
               # Case 2: Schema entry is just a key
               key when is_binary(key) ->
-                shard_id = key
+                shard_id = String.to_atom(key)
                 shard_name = Registry.via(node_id, Shard, shard_id)
                 shard_args = [node_id: node_id, id: shard_id, initial_kv: %{}]
 

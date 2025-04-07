@@ -122,7 +122,7 @@ defmodule Anoma.Node.Transaction.Shard do
   I return `{:ok, %{read: read_ref | nil, write: write_ref | nil}}` containing
   the relevant lock references on success, or an error tuple.
   """
-  @spec lock(pid() | Registry.via(), key(), height(), capabilities()) ::
+  @spec lock(GenServer.server(), key(), height(), capabilities()) ::
           {:ok, %{read: reference() | nil, write: reference() | nil}}
           | {:error,
              :locking_write_past_write_watermark
@@ -142,7 +142,7 @@ defmodule Anoma.Node.Transaction.Shard do
   and receives the result directly.
   Returns `{:ok, value}`, `:absent`, or an error tuple.
   """
-  @spec read(pid() | Registry.via(), key(), height(), read_ref :: reference()) ::
+  @spec read(GenServer.server(), key(), height(), read_ref :: reference()) ::
           {:ok, value()}
           | :absent
           | {:error, :invalid_or_missing_lock_ref | :read_already_pending}
@@ -159,7 +159,7 @@ defmodule Anoma.Node.Transaction.Shard do
   I return `:ok` on success, or an error tuple.
   """
   @spec write(
-          pid() | Registry.via(),
+          GenServer.server(),
           key(),
           value(),
           height(),
