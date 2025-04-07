@@ -11,6 +11,7 @@ defmodule Anoma.Node.Supervisor do
   alias Anoma.Node.Logging
   alias Anoma.Node.Transaction
   alias Anoma.Node.Transport
+  alias Anoma.Node.Transaction.ShardSupervisor
 
   @typedoc """
   The type of the arguments that the supervisor expects.
@@ -18,7 +19,10 @@ defmodule Anoma.Node.Supervisor do
   @type args_t :: [
           node_id: String.t(),
           replay: boolean(),
-          transaction: [mempool: any()]
+          transaction: [
+            mempool: any(),
+            shards: ShardSupervisor.supervisor_args_t() | nil
+          ]
         ]
 
   @doc """
@@ -27,7 +31,7 @@ defmodule Anoma.Node.Supervisor do
   @args [
     :node_id,
     replay: true,
-    transaction: [mempool: []]
+    transaction: [mempool: [], shards: nil]
   ]
 
   @spec child_spec(any()) :: map()
