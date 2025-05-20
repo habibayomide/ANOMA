@@ -4,6 +4,7 @@ package Anoma.Proto;
 
 import "advertisement.proto";
 import "executor.proto";
+import "indexer.proto";
 import "intents.proto";
 import "intranode.proto";
 import "mempool.proto";
@@ -89,4 +90,33 @@ service PubSubService {
 service ExecutorService {
   rpc Add(Anoma.Proto.Executor.AddROTransaction.Request)
       returns (Anoma.Proto.Executor.AddROTransaction.Response) {}
+}
+
+/*
+ * Indexer endpoint to deal with commitments, resources, etc (testnet only).
+ */
+service IndexerService {
+  rpc ListNullifiers(Anoma.Proto.Indexer.Nullifiers.Request)
+      returns (Anoma.Proto.Indexer.Nullifiers.Response) {}
+
+  rpc ListCommits(Anoma.Proto.Indexer.Commits.Request)
+      returns (Anoma.Proto.Indexer.Commits.Response) {}
+
+  rpc ListUnrevealedCommits(Anoma.Proto.Indexer.UnrevealedCommits.Request)
+      returns (Anoma.Proto.Indexer.UnrevealedCommits.Response) {}
+
+  rpc ListUnspentResources(Anoma.Proto.Indexer.UnspentResources.Request)
+      returns (Anoma.Proto.Indexer.UnspentResources.Response) {}
+
+  rpc FilterResource(Anoma.Proto.Indexer.FilterResource.Request)
+      returns (Anoma.Proto.Indexer.FilterResource.Response) {}
+
+  rpc GetBlock(Anoma.Proto.Indexer.GetBlock.Request)
+      returns (Anoma.Proto.Indexer.GetBlock.Response) {}
+
+  rpc LatestBlock(Anoma.Proto.Indexer.LatestBlock.Request)
+      returns (Anoma.Proto.Indexer.LatestBlock.Response) {}
+
+  rpc RootBlock(Anoma.Proto.Indexer.RootBlock.Request)
+      returns (Anoma.Proto.Indexer.RootBlock.Response) {}
 }
