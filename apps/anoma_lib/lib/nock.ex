@@ -18,7 +18,7 @@ defmodule Nock do
 
   """
   typedstruct do
-    field(:scry_function, (term() -> {:ok, term()} | :error),
+    field(:scry_function, (term() -> {:ok, term()} | {:error, any()}),
       default: &__MODULE__.scry_forbidden/1
     )
 
@@ -29,12 +29,30 @@ defmodule Nock do
 
   @dialyzer :no_improper_lists
 
+  @type error() ::
+          :crash_bang
+          | :scry_no_return
+          | :scry_forbidden
+          | :jet_does_not_match
+          | :invalid_instruction
+          | :instruction_match_error
+          | {:jet_failed, Nock.Jets.error()}
+          | {:scry_failure, any()}
+          | {:scry_failure_formula, error()}
+          | {:invalid_formula, Noun.t()}
+          | {:inc_non_atom, Noun.t()}
+          | {:gas, non_neg_integer()}
+          | {:axis, Noun.t(), Noun.t()}
+          | {:invalid_formula, Noun.t()}
+          | {:replace, Noun.t(), Noun.t(), Noun.t()}
+          | {:gas_error, error(), non_neg_integer()}
+
   # temporary stub functions for jet scaffolding
   @spec get_jet(Noun.t()) ::
           {:ok,
            {String.t(), non_neg_integer(), non_neg_integer(),
-            (Noun.t() -> :error | {:ok, Noun.t()}), atom(),
-            non_neg_integer()}}
+            (Noun.t() -> {:error, Nock.Jets.error()} | {:ok, Noun.t()}),
+            atom(), non_neg_integer()}}
           | :error
   def get_jet(battery_mug) do
     case Enum.find(Nock.Jets.Mugs.jet_registry(), fn {head, _etc} ->
@@ -53,7 +71,7 @@ defmodule Nock do
   # top-level nock 4k interpreter.
 
   # direct calls should be jetted
-  @spec nock(Noun.t(), Noun.t()) :: {:ok, Noun.t()} | :error
+  @spec nock(Noun.t(), Noun.t()) :: {:ok, Noun.t()} | {:error, error()}
   def nock(subject, formula) do
     nock(subject, formula, %Nock{})
   end
@@ -63,6 +81,7 @@ defmodule Nock do
       when nine in [9, <<9>>] do
     {:ok, core} = nock(subject, core_formula, env)
 
+    IO.inspect(core, label: "core", limit: 5)
     # IO.inspect(battery, label: "battery")
     maybe_jet = get_jet(hd(core))
 
@@ -95,7 +114,10 @@ defmodule Nock do
                     send(env.meter_pid, {:gas, cost})
                   end
 
-                  jet_function.(core)
+                  case jet_function.(core) do
+                    {:error, reason} -> {:error, {:jet_failed, reason}}
+                    {:ok, result} -> {:ok, result}
+                  end
 
                 :check ->
                   {jet_usecs, jet_result} =
@@ -127,7 +149,7 @@ defmodule Nock do
                   if validity do
                     jet_result
                   else
-                    :error
+                    {:error, :jet_does_not_match}
                   end
               end
             else
@@ -147,35 +169,39 @@ defmodule Nock do
     with {:ok, _type_result} <- nock(subject, type_formula, env),
          {:ok, sub_result} <- nock(subject, sub_formula, env) do
       try do
-        env.scry_function.(sub_result)
+        case env.scry_function.(sub_result) do
+          {:ok, term} -> {:ok, term}
+          {:error, reason} -> {:error, {:scry_failure, reason}}
+        end
       rescue
-        _ -> :error
+        _ -> {:error, :scry_no_return}
       end
     else
-      _ -> :error
+      {:error, err} -> {:error, {:scry_failure_formula, err}}
     end
   end
 
   # generic case: use naive nock to reduce once.
-  @spec nock(Noun.t(), Noun.t(), t()) :: {:ok, Noun.t()} | :error
+  @spec nock(Noun.t(), Noun.t(), t()) :: {:ok, Noun.t()} | {:error, error()}
   def nock(subject, formula, environment) do
     naive_nock(subject, formula, environment)
   end
 
-  @spec scry_forbidden(Noun.t()) :: :error | {:ok, Noun.t()}
+  @spec scry_forbidden(Noun.t()) ::
+          {:error, :scry_forbidden} | {:ok, Noun.t()}
   def scry_forbidden(_) do
-    :error
+    {:error, :scry_forbidden}
   end
 
   # metered nock: a hack until nock VMs become their own agents.
   @spec metered_nock(Noun.t(), Noun.t()) ::
-          {:ok, Noun.t(), non_neg_integer()} | {:error, non_neg_integer()}
+          {:ok, Noun.t(), non_neg_integer()} | {:error, error()}
   def metered_nock(subject, formula) do
     metered_nock(subject, formula, %Nock{})
   end
 
   @spec metered_nock(Noun.t(), Noun.t(), t()) ::
-          {:ok, Noun.t(), non_neg_integer()} | {:error, non_neg_integer()}
+          {:ok, Noun.t(), non_neg_integer()} | {:error, error()}
   def metered_nock(subject, formula, environment) do
     meter =
       if environment.gas_limit do
@@ -192,8 +218,8 @@ defmodule Nock do
       {:ok, noun} ->
         {:ok, noun, gas_cost}
 
-      :error ->
-        {:error, gas_cost}
+      {:error, error} ->
+        {:error, {:gas_error, error, gas_cost}}
     end
   end
 
@@ -232,158 +258,182 @@ defmodule Nock do
   # note: this must recurse into nock/2 (or nock/3), not itself.
 
   # direct calls of naive_nock should be unjetted
-  @spec naive_nock(Noun.t(), Noun.t()) :: {:ok, Noun.t()} | :error
+  @spec naive_nock(Noun.t(), Noun.t()) :: {:ok, Noun.t()} | {:error, error()}
   def naive_nock(subject, formula) do
     naive_nock(subject, formula, %Nock{})
   end
 
-  @spec naive_nock(Noun.t(), Noun.t(), t()) :: {:ok, Noun.t()} | :error
+  @spec naive_nock(Noun.t(), Noun.t(), t()) ::
+          {:ok, Noun.t()} | {:error, error()}
   def naive_nock(subject, formula, environment) do
     if environment.meter_pid != nil do
       send(environment.meter_pid, {:gas, 1})
     end
 
-    try do
-      case formula do
-        # autocons; a cell of formulas becomes a cell of results
-        # *[a [b c] d]        [*[a b c] *[a d]]
-        [formula_1 = [_ | _] | formula_2] ->
-          {:ok, result_1} = nock(subject, formula_1, environment)
-          {:ok, result_2} = nock(subject, formula_2, environment)
-          {:ok, [result_1 | result_2]}
+    # try do
+    case formula do
+      # autocons; a cell of formulas becomes a cell of results
+      # *[a [b c] d]        [*[a b c] *[a d]]
+      [formula_1 = [_ | _] | formula_2] ->
+        {:ok, result_1} = nock(subject, formula_1, environment)
+        {:ok, result_2} = nock(subject, formula_2, environment)
+        {:ok, [result_1 | result_2]}
 
-        # 0: read from subject
-        # *[a 0 b]            /[b a]
-        [zero | axis] when zero in [0, <<>>, []] and is_integer(axis) ->
-          Noun.axis(axis, subject)
+      # [0 0] is the canonical crash; so take a shortcut
+      [zero | axis] when zero in [0, <<>>, []] and axis in [0, <<>>, []] ->
+        {:error, :crash_bang}
 
-        [zero | axis] when zero in [0, <<>>, []] and is_binary(axis) ->
-          Noun.axis(Noun.atom_binary_to_integer(axis), subject)
+      # 0: read from subject
+      # *[a 0 b]            /[b a]
+      [zero | axis] when zero in [0, <<>>, []] and is_integer(axis) ->
+        case Noun.axis(axis, subject) do
+          :error -> {:error, {:axis, axis, subject}}
+          {:ok, result} -> {:ok, result}
+        end
 
-        # [0 0] is the canonical crash; so take a shortcut
-        [zero | axis] when zero in [0, <<>>, []] and axis == [] ->
-          :error
+      [zero | axis] when zero in [0, <<>>, []] and is_binary(axis) ->
+        case Noun.axis(Noun.atom_binary_to_integer(axis), subject) do
+          :error -> {:error, {:axis, axis, subject}}
+          {:ok, result} -> {:ok, result}
+        end
 
-        # 1: constant
-        # *[a 1 b]            b
-        [one | constant] when one in [1, <<1>>] ->
-          {:ok, constant}
+      # 1: constant
+      # *[a 1 b]            b
+      [one | constant] when one in [1, <<1>>] ->
+        {:ok, constant}
 
-        # 2: eval
-        # *[a 2 b c]          *[*[a b] *[a c]]
-        [two, subject_formula | formula_formula] when two in [2, <<2>>] ->
-          {:ok, new_subject} = nock(subject, subject_formula, environment)
-          {:ok, new_formula} = nock(subject, formula_formula, environment)
-          nock(new_subject, new_formula, environment)
+      # 2: eval
+      # *[a 2 b c]          *[*[a b] *[a c]]
+      [two, subject_formula | formula_formula] when two in [2, <<2>>] ->
+        {:ok, new_subject} = nock(subject, subject_formula, environment)
+        {:ok, new_formula} = nock(subject, formula_formula, environment)
+        nock(new_subject, new_formula, environment)
 
-        # 3: cell test
-        # *[a 3 b]            ?*[a b]
-        [three | sub_formula] when three in [3, <<3>>] ->
-          {:ok, sub_result} = nock(subject, sub_formula, environment)
+      # 3: cell test
+      # *[a 3 b]            ?*[a b]
+      [three | sub_formula] when three in [3, <<3>>] ->
+        {:ok, sub_result} = nock(subject, sub_formula, environment)
 
-          if Noun.is_noun_cell(sub_result) do
-            {:ok, 0}
-          else
+        if Noun.is_noun_cell(sub_result) do
+          {:ok, 0}
+        else
+          {:ok, 1}
+        end
+
+      # 4: increment
+      # *[a 4 b]            +*[a b]
+      [four | sub_formula] when four in [4, <<4>>] ->
+        {:ok, sub_result} = nock(subject, sub_formula, environment)
+
+        cond do
+          sub_result == [] ->
             {:ok, 1}
-          end
 
-        # 4: increment
-        # *[a 4 b]            +*[a b]
-        [four | sub_formula] when four in [4, <<4>>] ->
-          {:ok, sub_result} = nock(subject, sub_formula, environment)
+          is_integer(sub_result) ->
+            {:ok, sub_result + 1}
 
-          cond do
-            sub_result == [] ->
-              {:ok, 1}
+          is_binary(sub_result) ->
+            {:ok, Noun.atom_binary_to_integer(sub_result) + 1}
 
-            is_integer(sub_result) ->
-              {:ok, sub_result + 1}
+          true ->
+            {:error, {:inc_non_atom, sub_result}}
+        end
 
-            is_binary(sub_result) ->
-              {:ok, Noun.atom_binary_to_integer(sub_result) + 1}
+      # 5: noun equality
+      # *[a 5 b c]          =[*[a b] *[a c]]
+      [five, formula_1 | formula_2] when five in [5, <<5>>] ->
+        {:ok, result_1} = nock(subject, formula_1, environment)
+        {:ok, result_2} = nock(subject, formula_2, environment)
 
-            true ->
-              :error
-          end
+        if Noun.equal?(result_1, result_2) do
+          {:ok, 0}
+        else
+          {:ok, 1}
+        end
 
-        # 5: noun equality
-        # *[a 5 b c]          =[*[a b] *[a c]]
-        [five, formula_1 | formula_2] when five in [5, <<5>>] ->
-          {:ok, result_1} = nock(subject, formula_1, environment)
-          {:ok, result_2} = nock(subject, formula_2, environment)
+      # 6: if-then-else (spec macro)
+      # *[a 6 b c d]        *[a *[[c d] 0 *[[2 3] 0 *[a 4 4 b]]]]
+      [six, cond | branches = [_true_branch | _false_branch]]
+      when six in [6, <<6>>] ->
+        {:ok, cond_plus_two} = nock(subject, [4 | [4 | cond]], environment)
+        {:ok, crash_guard} = nock([2 | 3], [0 | cond_plus_two], environment)
 
-          if Noun.equal?(result_1, result_2) do
-            {:ok, 0}
-          else
-            {:ok, 1}
-          end
+        {:ok, branch_formula} =
+          nock(branches, [0 | crash_guard], environment)
 
-        # 6: if-then-else (spec macro)
-        # *[a 6 b c d]        *[a *[[c d] 0 *[[2 3] 0 *[a 4 4 b]]]]
-        [six, cond | branches = [_true_branch | _false_branch]]
-        when six in [6, <<6>>] ->
-          {:ok, cond_plus_two} = nock(subject, [4 | [4 | cond]], environment)
-          {:ok, crash_guard} = nock([2 | 3], [0 | cond_plus_two], environment)
+        nock(subject, branch_formula, environment)
 
-          {:ok, branch_formula} =
-            nock(branches, [0 | crash_guard], environment)
+      # 7: with subject (spec macro)
+      # *[a 7 b c]          *[*[a b] c]
+      [seven, subject_formula | sub_formula] when seven in [7, <<7>>] ->
+        {:ok, new_subject} = nock(subject, subject_formula, environment)
+        nock(new_subject, sub_formula, environment)
 
-          nock(subject, branch_formula, environment)
+      # 8: push on subject (spec macro)
+      # *[a 8 b c]          *[[*[a b] a] c]
+      [eight, push_formula | sub_formula] when eight in [8, <<8>>] ->
+        {:ok, pushed_noun} = nock(subject, push_formula, environment)
+        new_subject = [pushed_noun | subject]
+        nock(new_subject, sub_formula, environment)
 
-        # 7: with subject (spec macro)
-        # *[a 7 b c]          *[*[a b] c]
-        [seven, subject_formula | sub_formula] when seven in [7, <<7>>] ->
-          {:ok, new_subject} = nock(subject, subject_formula, environment)
-          nock(new_subject, sub_formula, environment)
+      # 9: arm of core (spec macro)
+      # *[a 9 b c]          *[*[a c] 2 [0 1] 0 b]
+      [nine, axis | sub_formula] when nine in [9, <<9>>] ->
+        {:ok, sub_result} = nock(subject, sub_formula, environment)
+        nock(sub_result, [2 | [[0 | 1] | [0 | axis]]], environment)
 
-        # 8: push on subject (spec macro)
-        # *[a 8 b c]          *[[*[a b] a] c]
-        [eight, push_formula | sub_formula] when eight in [8, <<8>>] ->
-          {:ok, pushed_noun} = nock(subject, push_formula, environment)
-          new_subject = [pushed_noun | subject]
-          nock(new_subject, sub_formula, environment)
+      # 10: replace at axis
+      # *[a 10 [b c] d]     #[b *[a c] *[a d]]
+      [ten, [axis | replacement_formula] | sub_formula]
+      when ten in [10, <<10>>] ->
+        {:ok, replacement} = nock(subject, replacement_formula, environment)
+        {:ok, sub_result} = nock(subject, sub_formula, environment)
 
-        # 9: arm of core (spec macro)
-        # *[a 9 b c]          *[*[a c] 2 [0 1] 0 b]
-        [nine, axis | sub_formula] when nine in [9, <<9>>] ->
-          {:ok, sub_result} = nock(subject, sub_formula, environment)
-          nock(sub_result, [2 | [[0 | 1] | [0 | axis]]], environment)
+        case Noun.replace(
+               Noun.atom_binary_to_integer(axis),
+               replacement,
+               sub_result
+             ) do
+          :error -> {:error, {:replace, axis, replacement, sub_result}}
+          {:ok, v} -> {:ok, v}
+        end
 
-        # 10: replace at axis
-        # *[a 10 [b c] d]     #[b *[a c] *[a d]]
-        [ten, [axis | replacement_formula] | sub_formula]
-        when ten in [10, <<10>>] ->
-          {:ok, replacement} = nock(subject, replacement_formula, environment)
-          {:ok, sub_result} = nock(subject, sub_formula, environment)
+      # 11: hint (spec macro)
+      # *[a 11 [b c] d]     *[[*[a c] *[a d]] 0 3]
+      [eleven, [hint_noun | hint_formula] | sub_formula]
+      when eleven in [11, <<11>>] ->
 
-          Noun.replace(
-            Noun.atom_binary_to_integer(axis),
-            replacement,
-            sub_result
-          )
 
-        # 11: hint (spec macro)
-        # *[a 11 [b c] d]     *[[*[a c] *[a d]] 0 3]
-        [eleven, [hint_noun | hint_formula] | sub_formula]
-        when eleven in [11, <<11>>] ->
-          # must be computed, but is discarded
-          {:ok, hint_result} = nock(subject, hint_formula, environment)
-          process_hint(hint_noun, hint_result, environment)
-          {:ok, real_result} = nock(subject, sub_formula, environment)
-          nock([hint_result | real_result], [0 | 3], environment)
+        # must be computed, but is discarded
+        {:ok, hint_result} = nock(subject, hint_formula, environment)
+        process_hint(hint_noun, hint_result, environment)
 
-        # *[a 11 b c]         *[a c]
-        [eleven, hint_noun | sub_formula] when eleven in [11, <<11>>] ->
-          process_hint(hint_noun)
-          nock(subject, sub_formula, environment)
+        # IO.inspect subject, limit: 5, label: "subject"
+        # IO.inspect sub_formula, limit: 5, label: "sub_formula"
 
-        # else, error
-        _ ->
-          :error
-      end
-    rescue
-      _ in MatchError -> :error
+        result = nock(subject, sub_formula, environment)
+
+        if result == {:error, :crash_bang} do
+          require IEx; IEx.pry();
+        end
+        {:ok, real_result} = result
+        nock([hint_result | real_result], [0 | 3], environment)
+
+      # *[a 11 b c]         *[a c]
+      [eleven, hint_noun | sub_formula] when eleven in [11, <<11>>] ->
+        process_hint(hint_noun)
+        nock(subject, sub_formula, environment)
+
+      # else, error
+      _ ->
+        {:error, {:invalid_formula, formula}}
     end
+
+    # rescue
+    #   e in MatchError ->
+    #     IO.inspect {formula, e}, limit: 10, label: "formua"
+    #     {:error, :instruction_match_error}
+    # end
   end
 
   # process_hint helper: noncontextual, but enough for %puts
@@ -395,6 +445,7 @@ defmodule Nock do
   @spec process_hint(Noun.t(), Noun.t(), t()) :: term()
   def process_hint(puts, hint_result, environment)
       when puts in [0x73747570, "puts"] do
+    Logger.debug(inspect(hint_result))
     # if the output is not stdio, then the hint is jammed.
     # right now there is no way to reliably turn a noun into a string and read it back
     # if it has binaries. So this is a temporary workaround.

@@ -46,7 +46,7 @@ defmodule Anoma.Node.Transaction.Mempool do
   @typedoc """
   I am the type of the Nock VM result.
   """
-  @type vm_result :: {:ok, Noun.t()} | :error | :in_progress
+  @type vm_result :: {:ok, Noun.t()} | :vm_error | :in_progress
 
   @typedoc """
   I am the type of the transaction result.
@@ -141,6 +141,11 @@ defmodule Anoma.Node.Transaction.Mempool do
                         transactions and values the corresponding
                         transaction data. See `Tx.t()`
                         Default: %{}
+    - `:id_order` - A list of ids of submitted transaction candidates.
+                    Should be in exact correspondence with the keys of
+                    the :transactions field. Keeps track of the exact
+                    order in which new candidates get added to the pool.
+                    Default: []
     - `:round` - The round of the next block to be created.
                  Default: 0
     """
@@ -151,6 +156,8 @@ defmodule Anoma.Node.Transaction.Mempool do
       %{binary() => Mempool.Tx.t()},
       default: %{}
     )
+
+    field(:id_order, list(binary), default: [])
 
     field(:round, non_neg_integer(), default: 0)
   end
@@ -242,7 +249,7 @@ defmodule Anoma.Node.Transaction.Mempool do
   I am a function to dump transactions.
 
   Given a node ID, I give all the transactions as currently stored in the
-  corresponding Mempool state.
+  corresponding Mempool state in the order in which they were submitted.
   """
   @spec tx_dump(String.t()) :: [binary()]
   def tx_dump(node_id) do
@@ -264,7 +271,7 @@ defmodule Anoma.Node.Transaction.Mempool do
 
   @spec tx(String.t(), {Backends.backend(), Noun.t()}) :: :ok
   def tx(node_id, tx_w_backend) do
-    tx(node_id, tx_w_backend, :crypto.strong_rand_bytes(16))
+    tx(node_id, tx_w_backend, Base.encode64(:crypto.strong_rand_bytes(16)))
   end
 
   @doc """
@@ -335,7 +342,7 @@ defmodule Anoma.Node.Transaction.Mempool do
 
   @impl true
   def handle_call(:dump, _from, state) do
-    {:reply, state.transactions |> Map.keys(), state}
+    {:reply, state.id_order |> Enum.reverse(), state}
   end
 
   def handle_call(_, _, state) do
@@ -394,7 +401,8 @@ defmodule Anoma.Node.Transaction.Mempool do
 
     %Mempool{
       state
-      | transactions: Map.put(state.transactions, tx_id, value)
+      | transactions: Map.put(state.transactions, tx_id, value),
+        id_order: [tx_id | state.id_order]
     }
   end
 
@@ -430,7 +438,12 @@ defmodule Anoma.Node.Transaction.Mempool do
 
     block_event(Enum.map(execution_list, &elem(&1, 1)), round, node_id)
 
-    %Mempool{state | transactions: map, round: round + 1}
+    %Mempool{
+      state
+      | transactions: map,
+        id_order: Enum.filter(state.id_order, fn x -> x in Map.keys(map) end),
+        round: round + 1
+    }
   end
 
   ############################################################
