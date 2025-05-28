@@ -18,19 +18,19 @@
     valueref=`@u`2
     quantity=`@u`1
     isephemeral=|
-    nonce=*@I
-    nullifierkeycommitment=*@I
+    nonce=[32 *@]
+    nullifierkeycommitment=[32 *@]
     randseed=%fake
   ==
   $:
-    logicref=@u                ::  jam of logic
-    labelref=@u                ::  label reference
-    valueref=@u                ::  value reference
-    quantity=@u                ::  quanitity
-    isephemeral=?              ::  ephemerality flag
-    nonce=@I                   ::  nonce
-    nullifierkeycommitment=@I  ::  nullifer key
-    randseed=%fake             ::  fake random seed field
+    logicref=@u                    ::  jam of logic
+    labelref=@u                    ::  label reference
+    valueref=@u                    ::  value reference
+    quantity=@u                    ::  quanitity
+    isephemeral=?                  ::  ephemerality flag
+    nonce=[@ @]                    ::  nonce
+    nullifierkeycommitment=[@ @]   ::  nullifer key
+    randseed=%fake                 ::  fake random seed field
   ==
 +$  cairo-resource
   $~  :*
@@ -88,18 +88,12 @@
   ==
 +$  t-action
   $~  :*
-    created=~
-    consumed=~
     resource-logic-proofs=~
     compliance-units=~
-    app-data=~
   ==
   $:
-    created=(list t-commitment)                                   ::  commitment list
-    consumed=(list t-nullifier)                                   ::  nullifier list
-    resource-logic-proofs=(map t-tag (pair @ t-compliance-unit))  ::  proof set
+    resource-logic-proofs=(map t-tag [? @ (list (pair @ ?) @)])   ::  proof map
     compliance-units=(list t-compliance-unit)                     ::  compliance units
-    app-data=(map t-tag (list (pair @ ?)))                        ::  tags with blobs
   ==
 +$  cairo-action
   $~  :*
@@ -118,14 +112,16 @@
   ==
 +$  t-transaction
   $~  :*
-    roots=~
     actions=~
     delta-proof=*t-proof
+    delta-vk=*@
+    expected-balance=*@
   ==
   $:
-    roots=(set @)           ::  root set for spent resources
     actions=(set t-action)  ::  action set
     delta-proof=t-proof     ::  delta proof (trivial)
+    delta-vk=@              ::  delta verifying key
+    expected-balance=@      ::  expected balance
   ==
 +$  cairo-transaction
   $~  :*
@@ -152,7 +148,7 @@
   ^-  t-commitment
   (~(cat block 3) 'CM_' (jam t-resource))
 ++  nullify  ::  nullify a resource
-  |=  [key=@I resource=t-resource]
+  |=  [key=[@ @] resource=t-resource]
   ^-  t-nullifier
   (~(cat block 3) 'NF_' (jam resource))
 ++  is-commitment  ::  check whether an atom is a commitment
@@ -165,9 +161,9 @@
   =('NF_' (~(end block 3) 3 a))
 ++  kind
   ~/  %kind
-  |=  =t-resource
+  |=  [labelref=@ logicref=@]
   ^-  @I
-  (shax (jam [labelref.t-resource logicref.t-resource]))
+  (shax (jam [labelref logicref]))
 ++  delta-add
   ~/  %delta-add
   |=  [d1=@ d2=@]
@@ -184,7 +180,7 @@
   ~/  %resource-delta
   |=  r=t-resource
   ^-  @
-  (jam (malt ~[[(kind r) quantity.r]]))
+  (jam (malt ~[[(kind labelref.r logicref.r) quantity.r]]))
 ++  action-delta
   ~/  %action-delta
   |=  =t-action
@@ -205,7 +201,7 @@
   !!
 ++  action-create  ::  create interface for actions
   ~/  %action-create
-  |=  [consumed=(list [@I t-resource t-root]) created=(list t-resource) data=(map t-tag (list (pair @ ?)))]
+  |=  [consumed=(list [[@ @] t-resource [@ @] @ t-root (list (pair @ ?)) @]) created=(list t-resource [@ @] (list (pair @ ?)) @)]
   =+  c=%action-create
   ^-  t-action
   !!

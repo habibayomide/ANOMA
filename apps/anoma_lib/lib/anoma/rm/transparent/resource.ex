@@ -21,6 +21,8 @@ defmodule Anoma.RM.Transparent.Resource do
 
   use TypedStruct
 
+  require Logger
+
   typedstruct enforce: true do
     # the jam of a resource logic
     field(:logicref, integer(),
@@ -84,11 +86,18 @@ defmodule Anoma.RM.Transparent.Resource do
   @doc """
   I am the kind computation function for a transparent resource.
 
-  I put the label and the logic in a cell, jam it and then hash it with a
-  sha256.
+  ### Patten-Matching Variations
+
+  - kind(%Resource{}) - I call kind with the label and logic for a resource
+  - kind(label, logic) - I jam the call of [label | logic] and hash it using sha256
   """
   @spec kind(t()) :: <<_::256>>
   def kind(%Resource{labelref: label, logicref: logic}) do
+    kind(label, logic)
+  end
+
+  @spec kind(integer(), integer()) :: <<_::256>>
+  def kind(label, logic) do
     kind = [label | logic] |> Noun.Jam.jam()
     :crypto.hash(:sha256, kind)
   end
@@ -102,8 +111,8 @@ defmodule Anoma.RM.Transparent.Resource do
         resource.valueref,
         resource.quantity,
         Noun.Nounable.to_noun(resource.isephemeral),
-        resource.nonce,
-        resource.nullifierkeycommitment
+        [32 | resource.nonce],
+        [32 | resource.nullifierkeycommitment]
         | resource.randseed
       ]
     end
@@ -116,11 +125,12 @@ defmodule Anoma.RM.Transparent.Resource do
         valueref,
         quantity,
         ephemerality,
-        nonce,
-        nullifierkeycm
+        [size_nonce | nonce],
+        [size_nkcm | nullifierkeycm]
         | rseed
       ]) do
-    with {:ok, boolean} <- Noun.Nounable.Bool.from_noun(ephemerality) do
+    with {:ok, boolean} <- Noun.Nounable.Bool.from_noun(ephemerality),
+         true <- Noun.equal?(size_nonce, 32) and Noun.equal?(size_nkcm, 32) do
       {:ok,
        %__MODULE__{
          logicref: Noun.atom_binary_to_integer(logicref),
@@ -134,7 +144,12 @@ defmodule Anoma.RM.Transparent.Resource do
          randseed: Noun.atom_integer_to_binary(rseed)
        }}
     else
-      _ -> :error
+      false ->
+        Logger.error("Incorrect byte size")
+        :error
+
+      _ ->
+        :error
     end
   end
 
