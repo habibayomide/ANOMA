@@ -1,38 +1,50 @@
-defmodule Anoma.CairoResource.ProofRecord do
+defmodule Anoma.CairoResource.Compliance.ComplianceUnit do
   @moduledoc """
-  I am a proof record for a shielded resource.
+  I am a compliance proof unit.
   """
 
   alias __MODULE__
   use TypedStruct
 
-  @behaviour Noun.Nounable.Kind
+  alias Anoma.CairoResource.Compliance.Instance
 
   typedstruct enforce: true do
     field(:verifying_key, binary(), default: <<>>)
     field(:proof, binary(), default: <<>>)
-    field(:instance, binary(), default: <<>>)
+    field(:instance, Instance.t(), default: %Instance{})
+    # public_input contains other necessary information for the cairo proof,
+    # including the full vk, public memory, etc.
+    field(:public_input, binary(), default: <<>>)
   end
 
-  @spec from_noun(Noun.t()) :: {:ok, t()} | :error
-  def from_noun([proof, instance | verifying_key]) do
+  @spec from_noun(Noun.t()) :: {:ok, t()}
+  def from_noun([proof | public_input]) do
+    instance =
+      public_input
+      |> :binary.bin_to_list()
+      |> Instance.from_public_input()
+
+    verifying_key =
+      public_input
+      |> :binary.bin_to_list()
+      |> Cairo.get_program_hash()
+      |> :binary.list_to_bin()
+
     {:ok,
-     %ProofRecord{
+     %__MODULE__{
+       verifying_key: verifying_key,
        proof: Noun.atom_integer_to_binary(proof),
-       instance: Noun.atom_integer_to_binary(instance),
-       verifying_key: Noun.atom_integer_to_binary(verifying_key)
+       instance: instance,
+       public_input: Noun.atom_integer_to_binary(public_input)
      }}
   end
 
-  def from_noun(_), do: :error
-
   defimpl Noun.Nounable, for: __MODULE__ do
     @impl true
-    def to_noun(proof_record = %ProofRecord{}) do
+    def to_noun(unit = %ComplianceUnit{}) do
       [
-        proof_record.proof,
-        proof_record.instance
-        | proof_record.verifying_key
+        unit.proof
+        | unit.public_input
       ]
     end
   end
@@ -49,7 +61,7 @@ defmodule Anoma.CairoResource.ProofRecord do
 
   ## Returns
 
-    - `{:ok, %ProofRecord{}}`: A tuple containing `:ok` and a `ProofRecord`
+    - `{:ok, %ComplianceUnit{}}`: A tuple containing `:ok` and a `ComplianceUnit`
       struct with the generated proof and instance.
     - `{:error, any()}`: A tuple containing `:error` and the reason for the
       failure.
@@ -58,16 +70,25 @@ defmodule Anoma.CairoResource.ProofRecord do
   @spec prove(binary(), binary(), any()) ::
           {:error, any()} | {:ok, t()}
   def prove(proving_key, witness, _instance \\ <<>>) do
-    with {_output, trace, memory, instance} <-
+    with {_output, trace, memory, instance_str} <-
            Cairo.cairo_vm_runner(
              proving_key,
              witness
            ),
-         {proof, instance} <- Cairo.prove(trace, memory, instance) do
+         {proof, public_input} <- Cairo.prove(trace, memory, instance_str),
+         verifying_key <-
+           public_input
+           |> Cairo.get_program_hash()
+           |> :binary.list_to_bin(),
+         instance <-
+           public_input
+           |> Instance.from_public_input() do
       {:ok,
-       %ProofRecord{
+       %__MODULE__{
+         verifying_key: verifying_key,
          proof: proof |> :binary.list_to_bin(),
-         instance: instance |> :binary.list_to_bin()
+         instance: instance,
+         public_input: public_input |> :binary.list_to_bin()
        }}
     else
       {:error, reason} ->
@@ -76,9 +97,9 @@ defmodule Anoma.CairoResource.ProofRecord do
   end
 
   @doc """
-  Verifies the given `ProofRecord`.
+  Verifies the given `ComplianceUnit`.
 
-  This function takes a `ProofRecord` and verifies its proof against its public
+  This function takes a `ComplianceUnit` and verifies its proof against its public
   inputs. It converts the binary data of both the instance and the proof to
   lists before passing them to the `Cairo.verify/2` function. There is no
   verifying key in the Cairo system; instead, a program segment in the instance
@@ -87,7 +108,7 @@ defmodule Anoma.CairoResource.ProofRecord do
 
   ## Parameters
 
-    - proof: A `ProofRecord` containing the verifying key, proof and public
+    - proof: A `ComplianceUnit` containing the verifying key, proof and public
       inputs to be verified.
 
   ## Returns
@@ -97,15 +118,15 @@ defmodule Anoma.CairoResource.ProofRecord do
     - `{:error, term()}` if the verification encounters errors.
 
   """
-  @spec verify(ProofRecord.t()) :: boolean() | {:error, term()}
+  @spec verify(ComplianceUnit.t()) :: boolean() | {:error, term()}
   def verify(proof) do
-    instance =
-      proof.instance
+    public_input =
+      proof.public_input
       |> :binary.bin_to_list()
 
     proof.proof
     |> :binary.bin_to_list()
-    |> Cairo.verify(instance)
+    |> Cairo.verify(public_input)
   end
 
   @doc """
@@ -127,7 +148,8 @@ defmodule Anoma.CairoResource.ProofRecord do
       file not being found.
 
   """
-  @spec generate_compliance_proof(binary()) :: {:ok, t()} | {:error, term()}
+  @spec generate_compliance_proof(binary()) ::
+          {:ok, t()} | {:error, term()}
   def generate_compliance_proof(witness) do
     dir =
       Path.join(:code.priv_dir(:anoma_lib), "params/cairo_compliance.json")
@@ -137,37 +159,5 @@ defmodule Anoma.CairoResource.ProofRecord do
     else
       _ -> {:error, "cairo_compliance.json not found"}
     end
-  end
-
-  @doc """
-  Calculates the Cairo program hash for the given `ProofRecord`.
-
-  ## Parameters
-
-    - proof_record: A `ProofRecord` struct containing the instance.
-
-  ## Returns
-
-    - A binary representing the Cairo program hash.
-
-  """
-  @spec get_cairo_program_hash(ProofRecord.t()) :: binary()
-  def get_cairo_program_hash(proof_record) do
-    proof_record.instance
-    |> :binary.bin_to_list()
-    |> Cairo.get_program_hash()
-    |> :binary.list_to_bin()
-  end
-
-  @spec padding_resource_logic_proving_key() ::
-          {:error, atom()} | {:ok, binary()}
-  def padding_resource_logic_proving_key() do
-    proving_key_dir =
-      Path.join(
-        :code.priv_dir(:anoma_lib),
-        "params/trivial_resource_logic.json"
-      )
-
-    File.read(proving_key_dir)
   end
 end
